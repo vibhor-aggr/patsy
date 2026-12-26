@@ -75,6 +75,9 @@ def _map_cyclic(x, lbound, ubound):
         )
 
     x = np.copy(x)
+    if np.issubdtype(x.dtype, np.integer):
+        # Fractional bounds can produce non-integer mapped coordinates.
+        x = x.astype(np.result_type(x.dtype, lbound, ubound), copy=False)
     x[x > ubound] = lbound + (x[x > ubound] - ubound) % (ubound - lbound)
     x[x < lbound] = ubound - (lbound - x[x < lbound]) % (ubound - lbound)
 
@@ -88,6 +91,22 @@ def test__map_cyclic():
     mapped_x = _map_cyclic(x, 2.1, 3.6)
     assert np.allclose(x, x_orig)
     assert np.allclose(mapped_x, expected_mapped_x)
+
+
+def test__map_cyclic_integer_fractional_bounds():
+    x = np.arange(-1, 6)
+    original = x.copy()
+    expected = [2.3, 3.3, 1.0, 2.0, 3.0, 0.7, 1.7]
+    mapped = _map_cyclic(x, 0.1, 3.4)
+    np.testing.assert_allclose(mapped, expected)
+    np.testing.assert_array_equal(x, original)
+    for dtype in (np.float32, np.float64):
+        float_x = x.astype(dtype)
+        float_mapped = _map_cyclic(float_x, 0.1, 3.4)
+        assert float_mapped.dtype == float_x.dtype
+        np.testing.assert_allclose(float_mapped, expected, rtol=1e-6)
+        np.testing.assert_array_equal(float_x, original)
+    np.testing.assert_array_equal(_map_cyclic(x, 0, 4), [3, 0, 1, 2, 3, 4, 1])
 
 
 def test__map_cyclic_errors():
@@ -779,6 +798,25 @@ class CC(CubicRegressionSpline):
 
 
 cc = stateful_transform(CC)
+
+
+def test_cc_integer_fractional_bounds():
+    import pytest
+    from patsy.highlevel import build_design_matrices, dmatrix
+
+    pytest.importorskip("scipy")
+    x = np.arange(-1, 6)
+    kwargs = dict(knots=[1.0, 2.0, 3.0], lower_bound=0.1, upper_bound=3.4)
+    np.testing.assert_allclose(cc(x, **kwargs), cc(x.astype(float), **kwargs))
+    formula = "0 + cc(x, knots=[1., 2., 3.], lower_bound=0.1, upper_bound=3.4)"
+    training = dmatrix(formula, {"x": np.array([1.0, 2.0, 3.0])})
+    np.testing.assert_allclose(
+        build_design_matrices([training.design_info], {"x": x})[0],
+        build_design_matrices([training.design_info], {"x": x.astype(float)})[0],
+    )
+    # Noncyclic splines and values already inside the interval are unchanged.
+    np.testing.assert_allclose(cr(x, **kwargs), cr(x.astype(float), **kwargs))
+    np.testing.assert_allclose(cc(x[2:5], **kwargs), cc(x[2:5].astype(float), **kwargs))
 
 
 def test_crs_errors():
